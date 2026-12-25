@@ -19,6 +19,15 @@ class fakeCapturingPublisher {
     }
 }
 
+class fakeFailingPublisher {
+    static publishCalls = 0
+    constructor (config: {baseUrl}) {}
+    publish (data: {jobId: number}, callback: Function) {
+        fakeFailingPublisher.publishCalls++
+        callback(new Error('connect ECONNREFUSED'))
+    }
+}
+
 describe('createCloudJob', () => {
 
     beforeEach(done => {
@@ -131,5 +140,34 @@ describe('createCloudJob', () => {
         should(fakeCapturingPublisher.lastData.jobId).equal(42)
         should(fakeCapturingPublisher.lastData.set_state).equal('failure')
         should(fakeCapturingPublisher.lastData.message.stdout[0]).containEql('Timed out waiting for the job to stop the container')
+    })
+
+    it('Should still complete the queue job when the backend can not be reached', async () => {
+        fakeFailingPublisher.publishCalls = 0
+        let { createCloudJob } = proxyquire('../src/createCloudJob', {
+            'aws-sdk': {
+                ECS: fakeEcs,
+                CloudWatchLogs: fakeWatchClient
+            },
+            './publisher': { default: fakeFailingPublisher },
+            './RunLog': fakeRunlog
+        })
+        let run = createCloudJob({}, new Job({
+            slug: 'violinst/example-slug',
+            job_id: 42
+        }), 'efef')
+        let callbackArgs = []
+        // If this rejects, the queue emits an "error" event that no one listens
+        // to, which takes down the process and all other running cloud jobs.
+        await run((...args) => {
+            callbackArgs.push(args)
+        })
+        // Called exactly once, and without an error.
+        should(callbackArgs).eql([[]])
+        // One attempt at reporting success, and then one at reporting failure.
+        should(fakeFailingPublisher.publishCalls).equal(2)
+        let calls = fakeRunlog.Runlog.getCalls()
+        should(calls.error.length).equal(2)
+        should(calls.error[1][0].message).equal('connect ECONNREFUSED')
     })
 })
