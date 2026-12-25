@@ -290,9 +290,16 @@ const createCloudJob = (config, job: Job, gitRev) => {
         // This field is actually not even used at the moment I think. That's too bad.
         set_state: 'failure'
       }
-      const publisher = new Publisher(config)
-      const statusData = await promisify(publisher.publish.bind(publisher, updateData))
-      runLog.log.info('Job complete request code: ' + statusData.statusCode)
+      try {
+        const publisher = new Publisher(config)
+        const statusData = await promisify(publisher.publish.bind(publisher, updateData))
+        runLog.log.info('Job complete request code: ' + statusData.statusCode)
+      } catch (publishErr) {
+        // Make sure we do not reject here. That would make the queue emit an error
+        // no one is listening for, which would crash the process, and with that lose
+        // track of all of the other cloud jobs currently running.
+        runLog.log.error(publishErr, 'There was an error reporting the failed cloud task')
+      }
       // We do not care if things go ok, since things are queued so many times anyway.
       callback()
     }
